@@ -12,6 +12,7 @@ import win32con
 from PySide6.QtCore import (
     QPoint,
     QRect,
+    QSize,
     Qt,
     QThread,
     QTimer,
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QMainWindow,
     QPushButton,
     QSizePolicy,
@@ -559,6 +561,86 @@ class PreviewWidget(QWidget):
 
 
 # ============================================================
+# LAYOUT RESPONSIVO
+# ============================================================
+
+class FlowLayout(QLayout):
+    """Layout que quebra os controles em novas linhas quando a janela estreita."""
+
+    def __init__(self, parent=None, margin: int = 8, spacing: int = 8):
+        super().__init__(parent)
+        self._items = []
+        self._spacing = spacing
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    def addItem(self, item) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        return size
+
+    def _do_layout(self, rect: QRect, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom()
+        )
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+
+        for item in self._items:
+            hint = item.sizeHint().expandedTo(item.minimumSize())
+            next_x = x + hint.width() + self._spacing
+            if next_x - self._spacing > effective.right() + 1 and line_height > 0:
+                x = effective.x()
+                y += line_height + self._spacing
+                next_x = x + hint.width() + self._spacing
+                line_height = 0
+
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+
+            x = next_x
+            line_height = max(line_height, hint.height())
+
+        return y + line_height - rect.y() + margins.bottom()
+
+
+# ============================================================
 # JANELA PRINCIPAL
 # ============================================================
 
@@ -601,18 +683,28 @@ class ScreenMirror(QMainWindow):
 
         controls = QFrame()
         controls.setObjectName("controls")
-        controls_layout = QHBoxLayout(controls)
-        controls_layout.setContentsMargins(10, 8, 10, 8)
-        controls_layout.setSpacing(8)
+        controls.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum,
+        )
+        controls_layout = FlowLayout(controls, margin=10, spacing=8)
 
         # Monitor
         controls_layout.addWidget(QLabel("Monitor:"))
         self.monitor_combo = QComboBox()
-        self.monitor_combo.setMinimumWidth(180)
+        self.monitor_combo.setMinimumWidth(210)
+        self.monitor_combo.setMinimumHeight(34)
+        self.monitor_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+        )
+        self.monitor_combo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.monitor_combo.currentIndexChanged.connect(self.monitor_changed)
         controls_layout.addWidget(self.monitor_combo)
 
         self.refresh_button = QPushButton("Atualizar")
+        self.refresh_button.setObjectName("secondaryButton")
+        self.refresh_button.setMinimumHeight(34)
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_button.clicked.connect(self.refresh_monitors)
         controls_layout.addWidget(self.refresh_button)
 
@@ -622,11 +714,19 @@ class ScreenMirror(QMainWindow):
         self.fps_spin.setRange(15, 120)
         self.fps_spin.setValue(60)
         self.fps_spin.setSuffix(" FPS")
+        self.fps_spin.setMinimumHeight(34)
+        self.fps_spin.setMinimumWidth(95)
         self.fps_spin.valueChanged.connect(self.fps_changed)
         controls_layout.addWidget(self.fps_spin)
 
         # Controle
         self.control_combo = QComboBox()
+        self.control_combo.setMinimumWidth(175)
+        self.control_combo.setMinimumHeight(34)
+        self.control_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+        )
+        self.control_combo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.control_combo.addItems([
             "Somente visualização",
             "Controle pela janela",
@@ -636,21 +736,30 @@ class ScreenMirror(QMainWindow):
 
         # Always on top
         self.always_on_top = QCheckBox("Sempre no topo")
+        self.always_on_top.setMinimumHeight(34)
+        self.always_on_top.setCursor(Qt.CursorShape.PointingHandCursor)
         self.always_on_top.stateChanged.connect(self.toggle_always_on_top)
         controls_layout.addWidget(self.always_on_top)
 
-        controls_layout.addStretch()
-
         # FPS real e Status
         self.fps_label = QLabel("Captura: -- FPS")
+        self.fps_label.setObjectName("badge")
+        self.fps_label.setMinimumHeight(34)
         controls_layout.addWidget(self.fps_label)
 
         self.status_label = QLabel("Parado")
+        self.status_label.setObjectName("statusBadge")
+        self.status_label.setProperty("state", "idle")
+        self.status_label.setMinimumHeight(34)
         controls_layout.addWidget(self.status_label)
 
         # Botão Iniciar/Parar
         self.start_button = QPushButton("Iniciar")
-        self.start_button.setMinimumWidth(100)
+        self.start_button.setObjectName("primaryButton")
+        self.start_button.setProperty("capturing", "false")
+        self.start_button.setMinimumWidth(104)
+        self.start_button.setMinimumHeight(34)
+        self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(self.toggle_capture)
         controls_layout.addWidget(self.start_button)
 
@@ -663,57 +772,210 @@ class ScreenMirror(QMainWindow):
 
         self.setStyleSheet("""
             QMainWindow {
-                background: #e9ecef;
+                background: #f1f5f9;
             }
             QWidget {
-                font-size: 10pt;
-                color: black;
+                font-family: "Segoe UI", sans-serif;
+                font-size: 9.5pt;
+                color: #0f172a;
             }
             #preview {
                 background: #111111;
-                border: 1px solid #303030;
-                border-radius: 6px;
+                border: 1px solid #334155;
+                border-radius: 8px;
             }
             #controls {
-                background: white;
-                border: 1px solid #d7d7d7;
-                border-radius: 6px;
+                background: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 8px;
             }
             QLabel {
-                color: #333333;
+                color: #475569;
+                font-weight: 500;
+            }
+            #badge {
+                background: #f1f5f9;
+                color: #334155;
+                border: 1px solid #e2e8f0;
+                border-radius: 12px;
+                padding: 4px 10px;
+                font-weight: 600;
+            }
+            #statusBadge {
+                border-radius: 12px;
+                padding: 4px 10px;
+                font-weight: 600;
+            }
+            #statusBadge[state="idle"] {
+                background: #f1f5f9;
+                color: #475569;
+                border: 1px solid #e2e8f0;
+            }
+            #statusBadge[state="running"] {
+                background: #dcfce7;
+                color: #166534;
+                border: 1px solid #bbf7d0;
+            }
+            #statusBadge[state="error"] {
+                background: #fee2e2;
+                color: #991b1b;
+                border: 1px solid #fecaca;
             }
             QComboBox,
             QSpinBox {
-                background: white;
-                border: 1px solid #c8c8c8;
-                border-radius: 4px;
-                padding: 5px 8px;
-                min-height: 20px;
-                color: black;
+                background: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 4px 10px;
+                color: #0f172a;
+            }
+            QComboBox {
+                padding-right: 28px;
             }
             QComboBox:hover,
             QSpinBox:hover {
-                border: 1px solid #999999;
+                border-color: #94a3b8;
+                background: #f8fafc;
             }
-            QPushButton {
-                background: #1976d2;
-                color: white;
-                border: none;
+            QComboBox:focus,
+            QComboBox:on,
+            QSpinBox:focus {
+                border-color: #2563eb;
+                background: #ffffff;
+            }
+            QComboBox:disabled,
+            QSpinBox:disabled {
+                background: #f1f5f9;
+                color: #94a3b8;
+                border-color: #e2e8f0;
+            }
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 26px;
+                border-left: none;
+                border-top-right-radius: 6px;
+                border-bottom-right-radius: 6px;
+            }
+            QComboBox::down-arrow {
+                width: 0px;
+                height: 0px;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 6px solid #475569;
+            }
+            QComboBox::down-arrow:disabled {
+                border-top-color: #94a3b8;
+            }
+            QComboBox QAbstractItemView {
+                background: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 4px;
+                outline: none;
+                selection-background-color: #eff6ff;
+                selection-color: #1d4ed8;
+            }
+            QComboBox QAbstractItemView::item {
+                min-height: 28px;
+                padding: 4px 8px;
                 border-radius: 4px;
-                padding: 7px 16px;
-                font-weight: bold;
             }
-            QPushButton:hover {
-                background: #1565c0;
+            QSpinBox::up-button,
+            QSpinBox::down-button {
+                subcontrol-origin: border;
+                width: 22px;
+                border: none;
+                background: transparent;
             }
-            QPushButton:pressed {
-                background: #0d47a1;
+            QSpinBox::up-button {
+                subcontrol-position: top right;
+                border-top-right-radius: 6px;
             }
-            QPushButton:disabled {
-                background: #9e9e9e;
+            QSpinBox::down-button {
+                subcontrol-position: bottom right;
+                border-bottom-right-radius: 6px;
+            }
+            QSpinBox::up-button:hover,
+            QSpinBox::down-button:hover {
+                background: #e2e8f0;
+            }
+            QSpinBox::up-arrow {
+                width: 0px;
+                height: 0px;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-bottom: 5px solid #475569;
+            }
+            QSpinBox::down-arrow {
+                width: 0px;
+                height: 0px;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid #475569;
+            }
+            #primaryButton {
+                background: #2563eb;
+                color: #ffffff;
+                border: none;
+                border-radius: 6px;
+                padding: 6px 18px;
+                font-weight: 600;
+            }
+            #primaryButton:hover {
+                background: #1d4ed8;
+            }
+            #primaryButton:pressed {
+                background: #1e40af;
+            }
+            #primaryButton[capturing="true"] {
+                background: #dc2626;
+            }
+            #primaryButton[capturing="true"]:hover {
+                background: #b91c1c;
+            }
+            #primaryButton[capturing="true"]:pressed {
+                background: #991b1b;
+            }
+            #secondaryButton {
+                background: #ffffff;
+                color: #334155;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 6px 14px;
+                font-weight: 600;
+            }
+            #secondaryButton:hover {
+                background: #f8fafc;
+                border-color: #94a3b8;
+                color: #0f172a;
+            }
+            #secondaryButton:pressed {
+                background: #e2e8f0;
+            }
+            #secondaryButton:disabled {
+                background: #f1f5f9;
+                color: #94a3b8;
+                border-color: #e2e8f0;
             }
             QCheckBox {
-                spacing: 5px;
+                spacing: 7px;
+                color: #334155;
+                font-weight: 500;
+            }
+            QCheckBox::indicator {
+                width: 16px;
+                height: 16px;
+                border: 1.5px solid #94a3b8;
+                border-radius: 4px;
+                background: #ffffff;
+            }
+            QCheckBox::indicator:hover {
+                border-color: #2563eb;
+            }
+            QCheckBox::indicator:checked {
+                background: #2563eb;
+                border-color: #2563eb;
             }
         """)
 
@@ -749,7 +1011,7 @@ class ScreenMirror(QMainWindow):
                     if is_primary:
                         primary_combo_index = self.monitor_combo.count() - 1
         except Exception as e:
-            self.status_label.setText(f"Erro: {e}")
+            self._set_status(f"Erro: {e}", "error")
 
         self.monitor_combo.blockSignals(False)
 
@@ -792,7 +1054,7 @@ class ScreenMirror(QMainWindow):
                 )
                 self.preview.set_monitor_geometry(geometry)
         except Exception as e:
-            self.status_label.setText(f"Erro ao obter monitor: {e}")
+            self._set_status(f"Erro ao obter monitor: {e}", "error")
 
     # ========================================================
     # CONTROLES
@@ -831,7 +1093,7 @@ class ScreenMirror(QMainWindow):
     def start_capture(self) -> None:
         monitor_index = self.monitor_combo.currentData()
         if monitor_index is None:
-            self.status_label.setText("Nenhum monitor disponível")
+            self._set_status("Nenhum monitor disponível", "error")
             return
 
         fps = self.fps_spin.value()
@@ -852,7 +1114,8 @@ class ScreenMirror(QMainWindow):
         self.fps_timer.start()
 
         self.start_button.setText("Parar")
-        self.status_label.setText("Capturando")
+        self._set_widget_property(self.start_button, "capturing", "true")
+        self._set_status("Capturando", "running")
         self.monitor_combo.setEnabled(False)
         self.refresh_button.setEnabled(False)
 
@@ -867,14 +1130,25 @@ class ScreenMirror(QMainWindow):
         self.preview.set_welcome(True)
 
         self.start_button.setText("Iniciar")
-        self.status_label.setText("Parado")
+        self._set_widget_property(self.start_button, "capturing", "false")
+        self._set_status("Parado", "idle")
         self.fps_label.setText("Captura: -- FPS")
         self.monitor_combo.setEnabled(True)
         self.refresh_button.setEnabled(True)
 
     def on_capture_error(self, message: str) -> None:
         self.stop_capture()
-        self.status_label.setText(f"Erro: {message}")
+        self._set_status(f"Erro: {message}", "error")
+
+    @staticmethod
+    def _set_widget_property(widget: QWidget, name: str, value: str) -> None:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def _set_status(self, text: str, state: str = "idle") -> None:
+        self.status_label.setText(text)
+        self._set_widget_property(self.status_label, "state", state)
 
     def update_preview(self) -> None:
         if not self.capture_thread:
