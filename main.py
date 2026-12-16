@@ -238,6 +238,12 @@ class PreviewWidget(QWidget):
         self.monitor_geometry = QRect()
         self.show_welcome = True
 
+        self._cursor_on_remote = False
+        self._reentry_blocked_until = 0.0
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setInterval(16)
+        self._cursor_timer.timeout.connect(self._check_remote_cursor_exit)
+
         self._logo_pixmap = (
             QPixmap(str(LOGO_PATH)) if LOGO_PATH.exists() else QPixmap()
         )
@@ -253,14 +259,23 @@ class PreviewWidget(QWidget):
 
     def set_control_enabled(self, enabled: bool) -> None:
         self.control_enabled = enabled
+        self._cursor_on_remote = False
+        if enabled and not self.show_welcome:
+            self._cursor_timer.start()
+        else:
+            self._cursor_timer.stop()
 
     def set_welcome(self, enabled: bool) -> None:
         self.show_welcome = enabled
         if enabled:
+            self._cursor_timer.stop()
+            self._cursor_on_remote = False
             self.image = None
             self._frame_buffer = None
             self.frame_width = 0
             self.frame_height = 0
+        elif self.control_enabled:
+            self._cursor_timer.start()
         self.update()
 
     def set_frame(self, frame: bytes, width: int, height: int) -> None:
@@ -285,6 +300,8 @@ class PreviewWidget(QWidget):
         self.frame_width = width
         self.frame_height = height
         self.show_welcome = False
+        if self.control_enabled and not self._cursor_timer.isActive():
+            self._cursor_timer.start()
         self.update()
 
     def _get_render_rect(self) -> QRect | None:
@@ -323,12 +340,78 @@ class PreviewWidget(QWidget):
         monitor_y = int(self.monitor_geometry.y() + rel_y * self.monitor_geometry.height())
         return QPoint(monitor_x, monitor_y)
 
-    def _move_remote_cursor(self, pos: QPoint) -> bool:
+    def _is_self_on_target_monitor(self) -> bool:
+        if self.monitor_geometry.isEmpty():
+            return False
+        return self.monitor_geometry.contains(
+            self.mapToGlobal(self.rect().center())
+        )
+
+    def _move_remote_cursor(self, pos: QPoint, clamp_interior: bool = True) -> bool:
         screen_pos = self.preview_to_screen(pos)
         if screen_pos is None:
             return False
-        win32api.SetCursorPos((screen_pos.x(), screen_pos.y()))
+
+        x, y = screen_pos.x(), screen_pos.y()
+        geo = self.monitor_geometry
+        if clamp_interior and geo.width() > 4 and geo.height() > 4:
+            x = min(max(x, geo.left() + 2), geo.right() - 2)
+            y = min(max(y, geo.top() + 2), geo.bottom() - 2)
+
+        win32api.SetCursorPos((x, y))
+        if not self._is_self_on_target_monitor():
+            self._cursor_on_remote = True
         return True
+
+    def _check_remote_cursor_exit(self) -> None:
+        if (
+            not self.control_enabled
+            or self.show_welcome
+            or not self.isVisible()
+            or self.window().isMinimized()
+            or self._is_self_on_target_monitor()
+        ):
+            self._cursor_on_remote = False
+            return
+
+        geo = self.monitor_geometry
+        render_rect = self._get_render_rect()
+        if geo.width() <= 4 or geo.height() <= 4 or render_rect is None:
+            return
+
+        cx, cy = win32api.GetCursorPos()
+        left, top = geo.left(), geo.top()
+        right, bottom = geo.right(), geo.bottom()
+
+        if left + 2 <= cx <= right - 2 and top + 2 <= cy <= bottom - 2:
+            self._cursor_on_remote = True
+            return
+
+        if not self._cursor_on_remote:
+            return
+
+        if cx <= left or cx >= right or cy <= top or cy >= bottom:
+            rel_x = min(max((cx - left) / geo.width(), 0.0), 1.0)
+            rel_y = min(max((cy - top) / geo.height(), 0.0), 1.0)
+
+            global_tl = self.mapToGlobal(render_rect.topLeft())
+            gx = global_tl.x() + rel_x * render_rect.width()
+            gy = global_tl.y() + rel_y * render_rect.height()
+
+            exit_offset = 6
+            if cx <= left:
+                gx = global_tl.x() - exit_offset
+            elif cx >= right:
+                gx = global_tl.x() + render_rect.width() + exit_offset
+
+            if cy <= top:
+                gy = global_tl.y() - exit_offset
+            elif cy >= bottom:
+                gy = global_tl.y() + render_rect.height() + exit_offset
+
+            win32api.SetCursorPos((int(round(gx)), int(round(gy))))
+            self._cursor_on_remote = False
+            self._reentry_blocked_until = time.monotonic() + 0.25
 
     def draw_cursor(self, painter: QPainter, render_rect: QRect) -> None:
         if not self.control_enabled:
@@ -434,10 +517,9 @@ class PreviewWidget(QWidget):
     def mouseMoveEvent(self, event) -> None:
         if not self.control_enabled:
             return
-        # Move o cursor remoto apenas durante arrasto para não tirar o cursor
-        # da janela enquanto o usuário apenas posiciona o ponteiro no preview.
-        if event.buttons() != Qt.MouseButton.NoButton:
-            self._move_remote_cursor(event.position().toPoint())
+        if time.monotonic() < self._reentry_blocked_until:
+            return
+        self._move_remote_cursor(event.position().toPoint())
 
     def mousePressEvent(self, event) -> None:
         if not self.control_enabled:
@@ -644,9 +726,12 @@ class ScreenMirror(QMainWindow):
             self.refresh_monitors()
 
     def refresh_monitors(self) -> None:
+        previous_count = self.monitor_combo.count()
         previous_data = self.monitor_combo.currentData()
         self.monitor_combo.blockSignals(True)
         self.monitor_combo.clear()
+
+        primary_combo_index = None
 
         try:
             with mss.mss() as sct:
@@ -654,16 +739,34 @@ class ScreenMirror(QMainWindow):
                 # monitors[0] é o desktop virtual inteiro; começamos no monitor 1.
                 for index in range(1, len(monitors)):
                     monitor = monitors[index]
-                    text = f"Monitor {index} - {monitor['width']}x{monitor['height']}"
+                    is_primary = monitor["left"] == 0 and monitor["top"] == 0
+                    suffix = " (Principal)" if is_primary else ""
+                    text = (
+                        f"Monitor {index} - "
+                        f"{monitor['width']}x{monitor['height']}{suffix}"
+                    )
                     self.monitor_combo.addItem(text, index)
+                    if is_primary:
+                        primary_combo_index = self.monitor_combo.count() - 1
         except Exception as e:
             self.status_label.setText(f"Erro: {e}")
 
         self.monitor_combo.blockSignals(False)
 
-        if self.monitor_combo.count() > 0:
-            restored_idx = self.monitor_combo.findData(previous_data)
-            self.monitor_combo.setCurrentIndex(restored_idx if restored_idx >= 0 else 0)
+        count = self.monitor_combo.count()
+        if count > 0:
+            target_idx = self.monitor_combo.findData(previous_data)
+
+            # Se há exatamente 2 monitores (na inicialização ou ao conectar o 2º),
+            # seleciona automaticamente o monitor que não é o principal.
+            if count == 2 and primary_combo_index is not None and (
+                previous_data is None or previous_count < 2 or target_idx < 0
+            ):
+                target_idx = 1 - primary_combo_index
+            elif target_idx < 0:
+                target_idx = 0
+
+            self.monitor_combo.setCurrentIndex(target_idx)
             self.update_monitor_geometry()
 
     def monitor_changed(self, index: int) -> None:
