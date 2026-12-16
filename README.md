@@ -315,17 +315,13 @@ O resultado será semelhante a:
 
 ```text
 dist/
-└─ main.exe
-├── assets/
-│   ├── logo.ico
-│   └── logo.jpeg
-└── ...
+└─ PyScreenControl.exe
 ```
 
 Execute:
 
 ```bash
-dist\main.exe
+dist\PyScreenControl.exe
 ```
 
 
@@ -363,7 +359,7 @@ Entre elas:
 
 Possíveis melhorias futuras:
 
-* [ ] Controle de mouse utilizando `SendInput`
+* [x] Controle de mouse utilizando `SendInput`
 * [ ] Melhor controle de aplicativos executados como administrador
 * [ ] Suporte a atalhos de teclado
 * [ ] Controle completo de teclado
