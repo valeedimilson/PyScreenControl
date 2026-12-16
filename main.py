@@ -256,6 +256,24 @@ class PreviewWidget(QWidget):
             QPixmap(str(LOGO_PATH)) if LOGO_PATH.exists() else QPixmap()
         )
 
+        self._credits_label = QLabel(self)
+        self._credits_label.setObjectName("creditsLabel")
+        self._credits_label.setOpenExternalLinks(True)
+        self._credits_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._credits_label.setTextFormat(Qt.TextFormat.RichText)
+        self._credits_label.setText(
+            '<div style="color: #8b949e; font-size: 9.5pt; line-height: 1.7;">'
+            'Desenvolvido por '
+            '<a href="https://github.com/valeedimilson" '
+            'style="color: #60a5fa; text-decoration: none; font-weight: 600;">valeedimilson</a><br>'
+            'GitHub: <a href="https://github.com/valeedimilson" '
+            'style="color: #60a5fa; text-decoration: none;">https://github.com/valeedimilson</a><br>'
+            'Repositório: <a href="https://github.com/valeedimilson/PyScreenControl" '
+            'style="color: #60a5fa; text-decoration: none;">https://github.com/valeedimilson/PyScreenControl</a>'
+            '</div>'
+        )
+        self._credits_label.setStyleSheet("background: transparent;")
+
         self.setMouseTracking(True)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -275,6 +293,7 @@ class PreviewWidget(QWidget):
 
     def set_welcome(self, enabled: bool) -> None:
         self.show_welcome = enabled
+        self._credits_label.setVisible(enabled)
         if enabled:
             self._cursor_timer.stop()
             self._cursor_on_remote = False
@@ -282,6 +301,7 @@ class PreviewWidget(QWidget):
             self._frame_buffer = None
             self.frame_width = 0
             self.frame_height = 0
+            self._update_credits_geometry()
         elif self.control_enabled:
             self._cursor_timer.start()
         self.update()
@@ -308,9 +328,25 @@ class PreviewWidget(QWidget):
         self.frame_width = width
         self.frame_height = height
         self.show_welcome = False
+        self._credits_label.setVisible(False)
         if self.control_enabled and not self._cursor_timer.isActive():
             self._cursor_timer.start()
         self.update()
+
+    def _welcome_metrics(self) -> tuple[int, int]:
+        height = self.height()
+        logo_size = min(110, max(70, int(height * 0.22)))
+        logo_y = int(height * 0.22)
+        return logo_size, logo_y
+
+    def _update_credits_geometry(self) -> None:
+        logo_size, logo_y = self._welcome_metrics()
+        credits_y = logo_y + logo_size + 25 + 40 + 44
+        self._credits_label.setGeometry(0, credits_y, self.width(), 80)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_credits_geometry()
 
     def _get_render_rect(self) -> QRect | None:
         """Calcula o retângulo de exibição mantendo a proporção do frame."""
@@ -522,9 +558,8 @@ class PreviewWidget(QWidget):
         height = self.height()
         center_x = width // 2
 
-        logo_size = min(110, max(70, int(height * 0.22)))
+        logo_size, logo_y = self._welcome_metrics()
         logo_x = center_x - logo_size // 2
-        logo_y = int(height * 0.28)
 
         if not self._logo_pixmap.isNull():
             scaled_logo = self._logo_pixmap.scaled(
