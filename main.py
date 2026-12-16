@@ -667,21 +667,32 @@ class FlowLayout(QLayout):
         x = effective.x()
         y = effective.y()
         line_height = 0
+        lines = []
+        current_line = []
 
         for item in self._items:
             hint = item.sizeHint().expandedTo(item.minimumSize())
             next_x = x + hint.width() + self._spacing
             if next_x - self._spacing > effective.right() + 1 and line_height > 0:
+                lines.append((y, line_height, current_line))
+                current_line = []
                 x = effective.x()
                 y += line_height + self._spacing
                 next_x = x + hint.width() + self._spacing
                 line_height = 0
 
-            if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-
+            current_line.append((item, x, hint))
             x = next_x
             line_height = max(line_height, hint.height())
+
+        if current_line:
+            lines.append((y, line_height, current_line))
+
+        if not test_only:
+            for line_y, lh, row_items in lines:
+                for item, item_x, hint in row_items:
+                    item_y = line_y + (lh - hint.height()) // 2
+                    item.setGeometry(QRect(QPoint(item_x, item_y), hint))
 
         return y + line_height - rect.y() + margins.bottom()
 
@@ -832,7 +843,7 @@ class ScreenMirror(QMainWindow):
         if ICON_PATH.exists():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(1100, 700)
-        self.setMinimumSize(800, 550)
+        self.setMinimumSize(840, 550)
 
         self.capture_thread: CaptureThread | None = None
         self._last_rendered_frame_id = -1
@@ -869,7 +880,16 @@ class ScreenMirror(QMainWindow):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Minimum,
         )
-        controls_layout = FlowLayout(controls, margin=10, spacing=8)
+        controls_outer_layout = QHBoxLayout(controls)
+        controls_outer_layout.setContentsMargins(10, 10, 10, 10)
+        controls_outer_layout.setSpacing(8)
+
+        controls_left = QWidget()
+        controls_left.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum,
+        )
+        controls_layout = FlowLayout(controls_left, margin=0, spacing=8)
 
         # Monitor
         controls_layout.addWidget(QLabel("Monitor:"))
@@ -939,7 +959,7 @@ class ScreenMirror(QMainWindow):
         self.status_label.setMinimumHeight(34)
         # controls_layout.addWidget(self.status_label)
 
-        # Botão Iniciar/Parar
+        # Botão Iniciar/Parar (alinhado à direita)
         self.start_button = QPushButton("Iniciar")
         self.start_button.setObjectName("primaryButton")
         self.start_button.setProperty("capturing", "false")
@@ -947,7 +967,13 @@ class ScreenMirror(QMainWindow):
         self.start_button.setMinimumHeight(34)
         self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(self.toggle_capture)
-        controls_layout.addWidget(self.start_button)
+
+        controls_outer_layout.addWidget(controls_left, 1)
+        controls_outer_layout.addWidget(
+            self.start_button,
+            0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
 
         main_layout.addWidget(controls)
 
