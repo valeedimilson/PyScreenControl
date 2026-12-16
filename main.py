@@ -9,6 +9,7 @@ from pathlib import Path
 import mss
 import win32api
 import win32con
+import win32gui
 
 from PySide6.QtCore import (
     QPoint,
@@ -246,6 +247,7 @@ class PreviewWidget(QWidget):
 
         self._cursor_on_remote = False
         self._reentry_blocked_until = 0.0
+        self._cursor_cache: dict[int, tuple[QPixmap, int, int]] = {}
         self._cursor_timer = QTimer(self)
         self._cursor_timer.setInterval(16)
         self._cursor_timer.timeout.connect(self._check_remote_cursor_exit)
@@ -419,6 +421,41 @@ class PreviewWidget(QWidget):
             self._cursor_on_remote = False
             self._reentry_blocked_until = time.monotonic() + 0.25
 
+    def _get_system_cursor(self) -> tuple[QPixmap, int, int] | None:
+        """Obtém e faz cache do cursor atual do Windows (com hotspot)."""
+        try:
+            flags, hcursor, _ = win32gui.GetCursorInfo()
+            if not (flags & win32con.CURSOR_SHOWING) or not hcursor:
+                return None
+
+            cached = self._cursor_cache.get(hcursor)
+            if cached is not None:
+                return cached
+
+            info = win32gui.GetIconInfo(hcursor)
+            try:
+                hx, hy = int(info[1]), int(info[2])
+            finally:
+                if info[3]:
+                    win32gui.DeleteObject(info[3])
+                if info[4]:
+                    win32gui.DeleteObject(info[4])
+
+            image = QImage.fromHICON(hcursor)
+            if image.isNull():
+                return None
+
+            pixmap = QPixmap.fromImage(image)
+            if pixmap.isNull():
+                return None
+
+            if len(self._cursor_cache) >= 64:
+                self._cursor_cache.clear()
+            self._cursor_cache[hcursor] = (pixmap, hx, hy)
+            return pixmap, hx, hy
+        except Exception:
+            return None
+
     def draw_cursor(self, painter: QPainter, render_rect: QRect) -> None:
         if not self.control_enabled:
             return
@@ -437,24 +474,29 @@ class PreviewWidget(QWidget):
 
         x = int(render_rect.x() + rel_x * render_rect.width())
         y = int(render_rect.y() + rel_y * render_rect.height())
-        size = 18
 
-        points = QPolygon([
-            QPoint(x, y),
-            QPoint(x + int(size * 0.35), y + int(size * 0.28)),
-            QPoint(x + int(size * 0.28), y + int(size * 0.34)),
-            QPoint(x + int(size * 0.55), y + int(size * 0.62)),
-            QPoint(x + int(size * 0.70), y + int(size * 0.52)),
-            QPoint(x + int(size * 1.00), y + int(size * 0.70)),
-            QPoint(x + int(size * 0.88), y + int(size * 0.82)),
-            QPoint(x + int(size * 0.58), y + int(size * 0.62)),
-            QPoint(x + int(size * 0.48), y + int(size * 0.78)),
-            QPoint(x + int(size * 0.35), y + int(size * 0.45)),
+        system_cursor = self._get_system_cursor()
+        if system_cursor is not None:
+            pixmap, hx, hy = system_cursor
+            painter.drawPixmap(x - hx, y - hy, pixmap)
+            return
+
+        # Fallback vetorial com antialiasing caso o cursor do sistema falhe.
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pointer = QPolygonF([
+            QPointF(x, y),
+            QPointF(x, y + 16.0),
+            QPointF(x + 4.2, y + 12.2),
+            QPointF(x + 7.4, y + 18.2),
+            QPointF(x + 9.6, y + 17.1),
+            QPointF(x + 6.4, y + 11.2),
+            QPointF(x + 11.8, y + 11.2),
         ])
-
-        painter.setPen(QPen(QColor(0, 0, 0), 2))
+        painter.setPen(QPen(QColor(0, 0, 0), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(QBrush(QColor(255, 255, 255)))
-        painter.drawPolygon(points)
+        painter.drawPolygon(pointer)
+        painter.restore()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -895,7 +937,7 @@ class ScreenMirror(QMainWindow):
         self.status_label.setObjectName("statusBadge")
         self.status_label.setProperty("state", "idle")
         self.status_label.setMinimumHeight(34)
-        controls_layout.addWidget(self.status_label)
+        # controls_layout.addWidget(self.status_label)
 
         # Botão Iniciar/Parar
         self.start_button = QPushButton("Iniciar")
