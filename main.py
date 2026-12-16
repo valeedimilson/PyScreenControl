@@ -1,5 +1,6 @@
 import ctypes
 import sys
+import tempfile
 import threading
 import time
 from ctypes import wintypes
@@ -11,6 +12,7 @@ import win32con
 
 from PySide6.QtCore import (
     QPoint,
+    QPointF,
     QRect,
     QSize,
     Qt,
@@ -25,6 +27,7 @@ from PySide6.QtGui import (
     QIcon,
     QImage,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
     QPolygon,
@@ -640,6 +643,44 @@ class FlowLayout(QLayout):
         return y + line_height - rect.y() + margins.bottom()
 
 
+def _build_ui_icons(directory: Path) -> dict[str, str]:
+    """Gera ícones PNG com antialiasing para setas e checkbox do QSS."""
+
+    def save_path_icon(filename: str, color: str, points: list[tuple[float, float]]) -> str:
+        pixmap = QPixmap(24, 24)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(
+            QColor(color),
+            2.6,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        painter.setPen(pen)
+        path = QPainterPath()
+        path.moveTo(QPointF(*points[0]))
+        for x, y in points[1:]:
+            path.lineTo(QPointF(x, y))
+        painter.drawPath(path)
+        painter.end()
+        out = directory / filename
+        pixmap.save(str(out), "PNG")
+        return out.as_posix()
+
+    return {
+        "down": save_path_icon("down.png", "#475569", [(6, 9), (12, 15), (18, 9)]),
+        "down_disabled": save_path_icon(
+            "down_disabled.png", "#94a3b8", [(6, 9), (12, 15), (18, 9)]
+        ),
+        "up": save_path_icon("up.png", "#475569", [(6, 15), (12, 9), (18, 15)]),
+        "check": save_path_icon(
+            "check.png", "#ffffff", [(5.5, 12.5), (10, 17), (18.5, 7.5)]
+        ),
+    }
+
+
 # ============================================================
 # JANELA PRINCIPAL
 # ============================================================
@@ -656,6 +697,8 @@ class ScreenMirror(QMainWindow):
 
         self.capture_thread: CaptureThread | None = None
         self._last_rendered_frame_id = -1
+        self._icon_temp_dir = tempfile.TemporaryDirectory(prefix="pyscreencontrol_")
+        self._ui_icons = _build_ui_icons(Path(self._icon_temp_dir.name))
 
         self.setup_ui()
         self.refresh_monitors()
@@ -770,7 +813,7 @@ class ScreenMirror(QMainWindow):
         self.preview.setObjectName("preview")
         main_layout.addWidget(self.preview, 1)
 
-        self.setStyleSheet("""
+        stylesheet = """
             QMainWindow {
                 background: #f1f5f9;
             }
@@ -858,14 +901,12 @@ class ScreenMirror(QMainWindow):
                 border-bottom-right-radius: 6px;
             }
             QComboBox::down-arrow {
-                width: 0px;
-                height: 0px;
-                border-left: 5px solid transparent;
-                border-right: 5px solid transparent;
-                border-top: 6px solid #475569;
+                image: url(__ICON_DOWN__);
+                width: 12px;
+                height: 12px;
             }
             QComboBox::down-arrow:disabled {
-                border-top-color: #94a3b8;
+                image: url(__ICON_DOWN_DISABLED__);
             }
             QComboBox QAbstractItemView {
                 background: #ffffff;
@@ -901,18 +942,14 @@ class ScreenMirror(QMainWindow):
                 background: #e2e8f0;
             }
             QSpinBox::up-arrow {
-                width: 0px;
-                height: 0px;
-                border-left: 4px solid transparent;
-                border-right: 4px solid transparent;
-                border-bottom: 5px solid #475569;
+                image: url(__ICON_UP__);
+                width: 10px;
+                height: 10px;
             }
             QSpinBox::down-arrow {
-                width: 0px;
-                height: 0px;
-                border-left: 4px solid transparent;
-                border-right: 4px solid transparent;
-                border-top: 5px solid #475569;
+                image: url(__ICON_DOWN__);
+                width: 10px;
+                height: 10px;
             }
             #primaryButton {
                 background: #2563eb;
@@ -976,8 +1013,16 @@ class ScreenMirror(QMainWindow):
             QCheckBox::indicator:checked {
                 background: #2563eb;
                 border-color: #2563eb;
+                image: url(__ICON_CHECK__);
             }
-        """)
+        """
+        stylesheet = (
+            stylesheet.replace("__ICON_DOWN__", self._ui_icons["down"])
+            .replace("__ICON_DOWN_DISABLED__", self._ui_icons["down_disabled"])
+            .replace("__ICON_UP__", self._ui_icons["up"])
+            .replace("__ICON_CHECK__", self._ui_icons["check"])
+        )
+        self.setStyleSheet(stylesheet)
 
     # ========================================================
     # MONITORES
