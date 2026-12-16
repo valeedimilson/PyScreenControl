@@ -14,6 +14,7 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRect,
+    QRectF,
     QSize,
     Qt,
     QThread,
@@ -31,10 +32,10 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygon,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -675,10 +676,106 @@ def _build_ui_icons(directory: Path) -> dict[str, str]:
             "down_disabled.png", "#94a3b8", [(6, 9), (12, 15), (18, 9)]
         ),
         "up": save_path_icon("up.png", "#475569", [(6, 15), (12, 9), (18, 15)]),
-        "check": save_path_icon(
-            "check.png", "#ffffff", [(5.5, 12.5), (10, 17), (18.5, 7.5)]
-        ),
     }
+
+
+def _render_icon_pixmap(draw_fn) -> QPixmap:
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    draw_fn(painter)
+    painter.end()
+    return pixmap
+
+
+def _make_refresh_icon() -> QIcon:
+    def draw(color: str):
+        def _inner(painter: QPainter) -> None:
+            pen = QPen(
+                QColor(color),
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            painter.setPen(pen)
+            painter.drawArc(QRectF(4.5, 4.5, 15.0, 15.0), 40 * 16, 280 * 16)
+            arrow = QPolygonF([
+                QPointF(16.0, 3.5),
+                QPointF(20.0, 8.2),
+                QPointF(14.5, 8.8),
+            ])
+            painter.setBrush(QBrush(QColor(color)))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon(arrow)
+        return _inner
+
+    icon = QIcon()
+    icon.addPixmap(_render_icon_pixmap(draw("#334155")), QIcon.Mode.Normal)
+    icon.addPixmap(_render_icon_pixmap(draw("#94a3b8")), QIcon.Mode.Disabled)
+    return icon
+
+
+def _make_pin_icon() -> QIcon:
+    def draw(color: str):
+        def _inner(painter: QPainter) -> None:
+            pen = QPen(
+                QColor(color),
+                2.0,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            painter.setPen(pen)
+            painter.setBrush(QBrush(QColor(color)))
+            # Cabeça e corpo do alfinete
+            head = QPolygonF([
+                QPointF(9.0, 4.5),
+                QPointF(15.0, 4.5),
+                QPointF(14.0, 10.5),
+                QPointF(17.0, 13.5),
+                QPointF(7.0, 13.5),
+                QPointF(10.0, 10.5),
+            ])
+            painter.drawPolygon(head)
+            painter.drawLine(QPointF(12.0, 13.5), QPointF(12.0, 20.0))
+        return _inner
+
+    icon = QIcon()
+    icon.addPixmap(_render_icon_pixmap(draw("#475569")), QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(_render_icon_pixmap(draw("#ffffff")), QIcon.Mode.Normal, QIcon.State.On)
+    return icon
+
+
+def _make_cursor_icon() -> QIcon:
+    def draw(color: str):
+        def _inner(painter: QPainter) -> None:
+            pen = QPen(
+                QColor(color),
+                1.8,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            painter.setPen(pen)
+            painter.setBrush(QBrush(QColor(color)))
+            pointer = QPolygonF([
+                QPointF(6.5, 4.0),
+                QPointF(6.5, 18.0),
+                QPointF(10.2, 14.5),
+                QPointF(13.2, 20.0),
+                QPointF(15.3, 19.0),
+                QPointF(12.3, 13.5),
+                QPointF(17.5, 13.5),
+            ])
+            painter.drawPolygon(pointer)
+        return _inner
+
+    icon = QIcon()
+    icon.addPixmap(_render_icon_pixmap(draw("#475569")), QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(_render_icon_pixmap(draw("#ffffff")), QIcon.Mode.Normal, QIcon.State.On)
+    return icon
 
 
 # ============================================================
@@ -744,9 +841,12 @@ class ScreenMirror(QMainWindow):
         self.monitor_combo.currentIndexChanged.connect(self.monitor_changed)
         controls_layout.addWidget(self.monitor_combo)
 
-        self.refresh_button = QPushButton("Atualizar")
-        self.refresh_button.setObjectName("secondaryButton")
-        self.refresh_button.setMinimumHeight(34)
+        self.refresh_button = QPushButton("")
+        self.refresh_button.setObjectName("iconButton")
+        self.refresh_button.setIcon(_make_refresh_icon())
+        self.refresh_button.setIconSize(QSize(18, 18))
+        self.refresh_button.setFixedSize(34, 34)
+        self.refresh_button.setToolTip("Atualizar lista de monitores")
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_button.clicked.connect(self.refresh_monitors)
         controls_layout.addWidget(self.refresh_button)
@@ -756,32 +856,33 @@ class ScreenMirror(QMainWindow):
         self.fps_spin = QSpinBox()
         self.fps_spin.setRange(15, 120)
         self.fps_spin.setValue(60)
-        self.fps_spin.setSuffix(" FPS")
         self.fps_spin.setMinimumHeight(34)
-        self.fps_spin.setMinimumWidth(95)
+        self.fps_spin.setFixedWidth(68)
         self.fps_spin.valueChanged.connect(self.fps_changed)
         controls_layout.addWidget(self.fps_spin)
 
-        # Controle
-        self.control_combo = QComboBox()
-        self.control_combo.setMinimumWidth(175)
-        self.control_combo.setMinimumHeight(34)
-        self.control_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToContents
-        )
-        self.control_combo.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.control_combo.addItems([
-            "Somente visualização",
-            "Controle pela janela",
-        ])
-        self.control_combo.currentIndexChanged.connect(self.control_mode_changed)
-        controls_layout.addWidget(self.control_combo)
+        # Controle pela janela
+        self.control_button = QPushButton("")
+        self.control_button.setObjectName("iconToggleButton")
+        self.control_button.setCheckable(True)
+        self.control_button.setIcon(_make_cursor_icon())
+        self.control_button.setIconSize(QSize(18, 18))
+        self.control_button.setFixedSize(34, 34)
+        self.control_button.setToolTip("Controle pela janela: Desativado")
+        self.control_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.control_button.toggled.connect(self.control_mode_toggled)
+        controls_layout.addWidget(self.control_button)
 
-        # Always on top
-        self.always_on_top = QCheckBox("Sempre no topo")
-        self.always_on_top.setMinimumHeight(34)
+        # Sempre no topo
+        self.always_on_top = QPushButton("")
+        self.always_on_top.setObjectName("iconToggleButton")
+        self.always_on_top.setCheckable(True)
+        self.always_on_top.setIcon(_make_pin_icon())
+        self.always_on_top.setIconSize(QSize(18, 18))
+        self.always_on_top.setFixedSize(34, 34)
+        self.always_on_top.setToolTip("Sempre no topo: Desativado")
         self.always_on_top.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.always_on_top.stateChanged.connect(self.toggle_always_on_top)
+        self.always_on_top.toggled.connect(self.toggle_always_on_top)
         controls_layout.addWidget(self.always_on_top)
 
         # FPS real e Status
@@ -974,53 +1075,39 @@ class ScreenMirror(QMainWindow):
             #primaryButton[capturing="true"]:pressed {
                 background: #991b1b;
             }
-            #secondaryButton {
+            #iconButton,
+            #iconToggleButton {
                 background: #ffffff;
-                color: #334155;
                 border: 1px solid #cbd5e1;
                 border-radius: 6px;
-                padding: 6px 14px;
-                font-weight: 600;
+                padding: 0px;
             }
-            #secondaryButton:hover {
+            #iconButton:hover,
+            #iconToggleButton:hover {
                 background: #f8fafc;
                 border-color: #94a3b8;
-                color: #0f172a;
             }
-            #secondaryButton:pressed {
+            #iconButton:pressed,
+            #iconToggleButton:pressed {
                 background: #e2e8f0;
             }
-            #secondaryButton:disabled {
+            #iconButton:disabled {
                 background: #f1f5f9;
-                color: #94a3b8;
                 border-color: #e2e8f0;
             }
-            QCheckBox {
-                spacing: 7px;
-                color: #334155;
-                font-weight: 500;
-            }
-            QCheckBox::indicator {
-                width: 16px;
-                height: 16px;
-                border: 1.5px solid #94a3b8;
-                border-radius: 4px;
-                background: #ffffff;
-            }
-            QCheckBox::indicator:hover {
-                border-color: #2563eb;
-            }
-            QCheckBox::indicator:checked {
+            #iconToggleButton:checked {
                 background: #2563eb;
                 border-color: #2563eb;
-                image: url(__ICON_CHECK__);
+            }
+            #iconToggleButton:checked:hover {
+                background: #1d4ed8;
+                border-color: #1d4ed8;
             }
         """
         stylesheet = (
             stylesheet.replace("__ICON_DOWN__", self._ui_icons["down"])
             .replace("__ICON_DOWN_DISABLED__", self._ui_icons["down_disabled"])
             .replace("__ICON_UP__", self._ui_icons["up"])
-            .replace("__ICON_CHECK__", self._ui_icons["check"])
         )
         self.setStyleSheet(stylesheet)
 
@@ -1109,11 +1196,20 @@ class ScreenMirror(QMainWindow):
         if self.capture_thread:
             self.capture_thread.set_fps(value)
 
-    def control_mode_changed(self, index: int) -> None:
-        self.preview.set_control_enabled(index == 1)
+    def control_mode_toggled(self, enabled: bool) -> None:
+        self.preview.set_control_enabled(enabled)
+        self.control_button.setToolTip(
+            "Controle pela janela: Ativado"
+            if enabled
+            else "Controle pela janela: Desativado"
+        )
 
-    def toggle_always_on_top(self, state: int) -> None:
-        enabled = state == Qt.CheckState.Checked.value
+    def toggle_always_on_top(self, enabled: bool) -> None:
+        self.always_on_top.setToolTip(
+            "Sempre no topo: Ativado"
+            if enabled
+            else "Sempre no topo: Desativado"
+        )
         was_maximized = self.isMaximized()
         geometry = self.geometry()
 
