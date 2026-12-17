@@ -238,6 +238,7 @@ class PreviewWidget(QWidget):
 
         self.image = None
         self._frame_buffer = None
+        self._scaled_pixmap: QPixmap | None = None
         self.frame_width = 0
         self.frame_height = 0
 
@@ -247,9 +248,10 @@ class PreviewWidget(QWidget):
 
         self._cursor_on_remote = False
         self._reentry_blocked_until = 0.0
+        self._last_cursor_pos: tuple[int, int] | None = None
         self._cursor_cache: dict[int, tuple[QPixmap, int, int]] = {}
         self._cursor_timer = QTimer(self)
-        self._cursor_timer.setInterval(16)
+        self._cursor_timer.setInterval(8)
         self._cursor_timer.timeout.connect(self._check_remote_cursor_exit)
 
         self._logo_pixmap = (
@@ -286,6 +288,7 @@ class PreviewWidget(QWidget):
     def set_control_enabled(self, enabled: bool) -> None:
         self.control_enabled = enabled
         self._cursor_on_remote = False
+        self._last_cursor_pos = None
         if enabled and not self.show_welcome:
             self._cursor_timer.start()
         else:
@@ -297,8 +300,10 @@ class PreviewWidget(QWidget):
         if enabled:
             self._cursor_timer.stop()
             self._cursor_on_remote = False
+            self._last_cursor_pos = None
             self.image = None
             self._frame_buffer = None
+            self._scaled_pixmap = None
             self.frame_width = 0
             self.frame_height = 0
             self._update_credits_geometry()
@@ -325,6 +330,7 @@ class PreviewWidget(QWidget):
         # Mantém referência ao buffer enquanto a QImage estiver ativa.
         self._frame_buffer = frame
         self.image = image
+        self._scaled_pixmap = None
         self.frame_width = width
         self.frame_height = height
         self.show_welcome = False
@@ -346,6 +352,7 @@ class PreviewWidget(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._scaled_pixmap = None
         self._update_credits_geometry()
 
     def _get_render_rect(self) -> QRect | None:
@@ -429,6 +436,9 @@ class PreviewWidget(QWidget):
 
         if left + 2 <= cx <= right - 2 and top + 2 <= cy <= bottom - 2:
             self._cursor_on_remote = True
+            if (cx, cy) != self._last_cursor_pos:
+                self._last_cursor_pos = (cx, cy)
+                self.update()
             return
 
         if not self._cursor_on_remote:
@@ -455,7 +465,9 @@ class PreviewWidget(QWidget):
 
             win32api.SetCursorPos((int(round(gx)), int(round(gy))))
             self._cursor_on_remote = False
+            self._last_cursor_pos = None
             self._reentry_blocked_until = time.monotonic() + 0.25
+            self.update()
 
     def _get_system_cursor(self) -> tuple[QPixmap, int, int] | None:
         """Obtém e faz cache do cursor atual do Windows (com hotspot)."""
@@ -549,7 +561,18 @@ class PreviewWidget(QWidget):
             painter.end()
             return
 
-        painter.drawImage(render_rect, self.image)
+        if (
+            self._scaled_pixmap is None
+            or self._scaled_pixmap.size() != render_rect.size()
+        ):
+            scaled_image = self.image.scaled(
+                render_rect.size(),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self._scaled_pixmap = QPixmap.fromImage(scaled_image)
+
+        painter.drawPixmap(render_rect.topLeft(), self._scaled_pixmap)
         self.draw_cursor(painter, render_rect)
         painter.end()
 
@@ -590,7 +613,7 @@ class PreviewWidget(QWidget):
         painter.drawText(
             QRect(0, subtitle_y, width, 30),
             Qt.AlignmentFlag.AlignCenter,
-            "Visualização e controle de segunda tela",
+            "Visualização e controle da segunda tela",
         )
 
     # --------------------------------------------------------
